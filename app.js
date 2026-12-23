@@ -36,6 +36,7 @@ let currentActiveMapId = null;
 
 const LS_MAIN = 'mapTool:main';
 const LS_MAP  = id => `mapTool:map:${id}`;
+const LS_GEO  = 'mapTool:geocache';
 const COLORS = ['#e74c3c','#3498db','#2ecc71','#f1c40f','#9b59b6','#e67e22','#1abc9c','#34495e'];
 const SPB_LAT = 59.9343;
 const SPB_LNG = 30.3351;
@@ -64,9 +65,53 @@ function cacheMain(d) { try { localStorage.setItem(LS_MAIN, JSON.stringify(d)); 
 function cacheMap(id, d) { try { localStorage.setItem(LS_MAP(id), JSON.stringify(d)); } catch(e){} }
 function readCacheMain() { try { const s = localStorage.getItem(LS_MAIN); return s ? JSON.parse(s) : null; } catch(e){ return null; } }
 function readCacheMap(id) { try { const s = localStorage.getItem(LS_MAP(id)); return s ? JSON.parse(s) : null; } catch(e){ return null; } }
+function readGeoCache() { try { const s = localStorage.getItem(LS_GEO); return s ? JSON.parse(s) : {}; } catch(e){ return {}; } }
+function saveGeoCache(c) { try { localStorage.setItem(LS_GEO, JSON.stringify(c)); } catch(e){} }
 
+// ---------- PROGRESS ----------
+let progressEl = null;
+function showProgress(text) {
+  if (!progressEl) {
+    progressEl = document.createElement('div');
+    progressEl.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:10000;background:var(--bg-3);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:12px 18px;font-size:14px;box-shadow:var(--shadow);max-width:90vw;';
+    document.body.appendChild(progressEl);
+  }
+  progressEl.textContent = text;
+}
+function hideProgress() { if (progressEl) { progressEl.remove(); progressEl = null; } }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ---------- GEOCODING ----------
+async function geocodeAddress(address) {
+  const q = encodeURIComponent(address + ', Россия');
+  // 1) Nominatim
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=ru&q=${q}`;
+    const r = await fetch(url, { headers: { 'Accept': 'application/json' } });
+    if (r.ok) {
+      const data = await r.json();
+      if (Array.isArray(data) && data.length) {
+        return { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon) };
+      }
+    }
+  } catch(e) { console.warn('Nominatim error', e); }
+  // 2) Photon fallback
+  try {
+    const url2 = `https://photon.komoot.io/api/?q=${q}&limit=1&lang=ru`;
+    const r2 = await fetch(url2);
+    if (r2.ok) {
+      const data2 = await r2.json();
+      if (data2 && data2.features && data2.features.length) {
+        const c = data2.features[0].geometry.coordinates;
+        return { lat: c[1], lng: c[0] };
+      }
+    }
+  } catch(e) { console.warn('Photon error', e); }
+  return null;
+}
+
+// ---------- BOOT ----------
 async function boot() {
-  // 1. Мгновенный показ из кэша
   const cached = readCacheMain();
   if (cached) {
     mainData = cached; renderMain();
@@ -75,17 +120,13 @@ async function boot() {
       if (cm) { activeMap = cm; subscribedMapId = cached.activeMapId; renderMap(); }
     }
   }
-  
+
   setSyncStatus('offline');
 
-  // 2. Слушаем авторизацию. Как только вошли — подключаемся к Firebase.
   onAuthStateChanged(auth, user => {
     if (user) {
       subscribeMain();
-      // КРИТИЧЕСКОЕ ИСПРАВЛЕНИЕ: Если карта была загружена из кэша, принудительно подписываемся на нее в Firebase
-      if (subscribedMapId) {
-        subscribeMap(subscribedMapId);
-      }
+      if (subscribedMapId) subscribeMap(subscribedMapId);
     } else {
       signInAnonymously(auth).catch(e => {
         console.error('Auth failed:', e);
@@ -94,7 +135,6 @@ async function boot() {
     }
   });
 
-  // Аварийный таймаут
   setTimeout(() => { if (!isReady) { isReady = true; setSyncStatus('offline'); } }, 15000);
 }
 
@@ -103,21 +143,21 @@ function subscribeMain() {
   mainUnsub = onSnapshot(doc(db, 'data', 'main'), snap => {
     const data = snap.data();
     if (!data) { if (!isReady) { isReady = true; setSyncStatus('online'); } return; }
-    
-    mainData = data; 
-    cacheMain(data); 
-    isReady = true; 
-    setSyncStatus('online'); 
+
+    mainData = data;
+    cacheMain(data);
+    isReady = true;
+    setSyncStatus('online');
     renderMain();
-    
+
     if (data.activeMapId !== subscribedMapId) {
       if (data.activeMapId) subscribeMap(data.activeMapId);
       else { activeMap = null; subscribedMapId = null; renderMap(); }
     }
-  }, err => { 
-    console.error('Main sync error:', err); 
-    setSyncStatus('error'); 
-    if (!isReady) isReady = true; 
+  }, err => {
+    console.error('Main sync error:', err);
+    setSyncStatus('error');
+    if (!isReady) isReady = true;
   });
 }
 
@@ -127,13 +167,12 @@ function subscribeMap(mapId) {
   mapUnsub = onSnapshot(doc(db, 'maps', mapId), snap => {
     const data = snap.data();
     if (!data) return;
-    
-    activeMap = data; 
-    cacheMap(mapId, data); 
+    activeMap = data;
+    cacheMap(mapId, data);
     renderMap();
-  }, err => { 
-    console.error('Map sync error:', err); 
-    setSyncStatus('error'); 
+  }, err => {
+    console.error('Map sync error:', err);
+    setSyncStatus('error');
   });
 }
 
@@ -141,35 +180,34 @@ async function saveMain(patch) {
   if (!isReady) { toast('Синхронизация ещё не готова', 'error'); return false; }
   const base = mainData || { version: 0, maps: [], activeMapId: null };
   const next = { ...base, ...patch, version: (base.version || 0) + 1, updatedAt: Date.now() };
-  
+
   setSyncStatus('saving');
   try {
     await setDoc(doc(db, 'data', 'main'), next);
     mainData = next; cacheMain(next); setSyncStatus('online'); return true;
-  } catch (e) { 
-    console.error(e); setSyncStatus('error'); toast('Ошибка сохранения', 'error'); return false; 
+  } catch (e) {
+    console.error(e); setSyncStatus('error'); toast('Ошибка сохранения', 'error'); return false;
   }
 }
 
 async function saveMap(mapId, patch) {
   if (!isReady) { toast('Синхронизация ещё не готова', 'error'); return false; }
-  
+
   let base = activeMap;
   try {
-    // Читаем самую свежую версию карты из базы перед сохранением (защита от затирания чужих меток)
     const snap = await getDoc(doc(db, 'maps', mapId));
     if (snap.exists()) base = snap.data();
   } catch(e) { console.warn("Не удалось прочитать свежие данные, сохраняем локальные", e); }
 
   if (!base) base = { id: mapId, version: 0, markers: [], markerTypes: [] };
   const next = { ...base, ...patch, id: mapId, version: (base.version || 0) + 1, updatedAt: Date.now() };
-  
+
   setSyncStatus('saving');
   try {
     await setDoc(doc(db, 'maps', mapId), next);
     activeMap = next; cacheMap(mapId, next); setSyncStatus('online'); return true;
-  } catch (e) { 
-    console.error(e); setSyncStatus('error'); toast('Ошибка сохранения карты', 'error'); return false; 
+  } catch (e) {
+    console.error(e); setSyncStatus('error'); toast('Ошибка сохранения карты', 'error'); return false;
   }
 }
 
@@ -211,7 +249,7 @@ function renderMap() {
   }
 
   emptyEl.hidden = true;
-  
+
   if (activeMap.type === 'osm') {
     vpEl.hidden = true; leafletEl.hidden = false;
     initLeafletMap(); renderFilters(); renderLeafletMarkers(); renderMarkerList();
@@ -227,7 +265,7 @@ function renderFilters() {
   const container = document.getElementById('marker-filters');
   if (!container || !activeMap) return;
   if (!activeMap.markerTypes) activeMap.markerTypes = [];
-  
+
   let html = `<label class="filter-label"><input type="checkbox" data-id="" ${visibleTypes.has('') ? 'checked' : ''}> Без типа</label>`;
   activeMap.markerTypes.forEach(t => {
     html += `<label class="filter-label"><input type="checkbox" data-id="${esc(t.id)}" ${visibleTypes.has(t.id) ? 'checked' : ''}> ${esc(t.name)}</label>`;
@@ -297,6 +335,8 @@ function renderLeafletMarkers() {
       iconSize: [26, 26], iconAnchor: [13, 13]
     });
     const lm = L.marker([m.lat, m.lng], { icon }).addTo(leafletMap);
+    const tip = m.comment || m.address || '';
+    if (tip) lm.bindTooltip(tip, { direction: 'top', offset: [0, -14] });
     lm.on('click', () => openMarkerDialog(m.id));
     leafletMarkers.push(lm);
   });
@@ -316,7 +356,7 @@ function renderMarkers() {
         el.style.top = (m.y * 100) + '%';
         el.style.background = m.color || '#e74c3c';
         el.innerHTML = `<span class="marker-num">${i + 1}</span>`;
-        el.title = m.comment || '';
+        el.title = m.comment || m.address || '';
         el.addEventListener('click', e => { e.stopPropagation(); openMarkerDialog(m.id); });
         layer.appendChild(el);
       });
@@ -338,12 +378,20 @@ function renderMarkerList() {
   list.innerHTML = markers.map((m, i) => {
     const typeObj = activeMap.markerTypes?.find(t => t.id === m.typeId);
     const typeHtml = typeObj ? `<div class="marker-type-badge">${esc(typeObj.name)}</div>` : '';
+    let bodyHtml;
+    if (m.comment) {
+      bodyHtml = `<div class="marker-comment">${esc(m.comment)}</div>`;
+    } else if (m.address) {
+      bodyHtml = `<div class="marker-comment"><span class="muted">📍 ${esc(m.address)}</span></div>`;
+    } else {
+      bodyHtml = `<div class="marker-comment"><span class="muted">Без комментария</span></div>`;
+    }
     return `
     <div class="marker-item" data-id="${esc(m.id)}">
       <div class="marker-badge" style="background:${esc(m.color || '#e74c3c')}">${i + 1}</div>
       <div class="marker-body">
         ${typeHtml}
-        <div class="marker-comment">${m.comment ? esc(m.comment) : '<span class="muted">Без комментария</span>'}</div>
+        ${bodyHtml}
       </div>
       <div class="marker-actions">
         <button class="icon-btn" data-act="edit" title="Изменить">✎</button>
@@ -374,19 +422,32 @@ function openMarkerDialog(markerId, coords = null) {
   const delBtn = document.getElementById('marker-delete');
   if (!dlg || !ta || !typeSelect || !titleEl || !colorsEl || !delBtn) return;
 
-  typeSelect.innerHTML = '<option value="">— Без типа —</option>' + 
+  typeSelect.innerHTML = '<option value="">— Без типа —</option>' +
     (activeMap.markerTypes || []).map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
   colorsEl.innerHTML = COLORS.map(c => `<button type="button" class="color-dot" data-color="${c}" style="background:${c}"></button>`).join('');
 
+  let addressHint = null;
   if (markerId) {
     const m = (activeMap?.markers || []).find(x => x.id === markerId);
     if (!m) return;
     ta.value = m.comment || ''; typeSelect.value = m.typeId || '';
     markerColor = m.color || '#e74c3c';
     titleEl.textContent = 'Редактировать метку'; delBtn.hidden = false;
+    addressHint = m.address || null;
   } else {
     ta.value = ''; typeSelect.value = ''; markerColor = COLORS[0];
     titleEl.textContent = 'Новая метка'; delBtn.hidden = true;
+  }
+
+  // Показываем адрес (если есть) как подсказку под заголовком
+  let addrEl = document.getElementById('marker-address-hint');
+  if (addrEl) addrEl.remove();
+  if (addressHint) {
+    addrEl = document.createElement('div');
+    addrEl.id = 'marker-address-hint';
+    addrEl.style.cssText = 'font-size:12px;color:var(--muted);margin-top:-8px;';
+    addrEl.textContent = '📍 ' + addressHint;
+    titleEl.parentNode.insertBefore(addrEl, titleEl.nextSibling);
   }
 
   colorsEl.querySelectorAll('.color-dot').forEach(btn => {
@@ -411,11 +472,11 @@ async function saveMarker() {
     if (idx >= 0) markers[idx] = { ...markers[idx], comment, color: markerColor, typeId };
   } else if (pendingCoords) {
     const newMarker = { id: uid('m'), comment, color: markerColor, typeId, createdAt: Date.now() };
-    if (activeMap.type === 'osm') { newMarker.lat = pendingCoords.lat; newMarker.lng = pendingCoords.lng; } 
+    if (activeMap.type === 'osm') { newMarker.lat = pendingCoords.lat; newMarker.lng = pendingCoords.lng; }
     else { newMarker.x = pendingCoords.x; newMarker.y = pendingCoords.y; }
     markers.push(newMarker);
   }
-  
+
   document.getElementById('dialog-marker').close();
   editingMarkerId = null; pendingCoords = null;
 
@@ -458,7 +519,7 @@ async function handleUpload(e) {
     activeMap = mapDoc; cacheMap(mapId, mapDoc); subscribeMap(mapId); renderMain(); renderMap();
     document.getElementById('upload-form').reset(); document.getElementById('dialog-upload').close();
     toast('Карта создана', 'success');
-  } catch (err) { console.error(err); toast('Ошибка: ' + err.message, 'error'); } 
+  } catch (err) { console.error(err); toast('Ошибка: ' + err.message, 'error'); }
   finally { isSaving = false; }
 }
 
@@ -508,6 +569,108 @@ function switchMap(id) {
   subscribeMap(id);
 }
 
+// ---------- IMPORT MARKERS PACKAGE ----------
+async function importMarkersPackage(file) {
+  if (!activeMap) { toast('Сначала откройте карту', 'error'); return; }
+  if (activeMap.type !== 'osm') {
+    toast('Импорт меток работает только на интерактивной карте (OSM). Создайте OSM-карту и повторите.', 'error');
+    return;
+  }
+
+  let data;
+  try { data = JSON.parse(await file.text()); }
+  catch(e) { toast('Неверный JSON: ' + e.message, 'error'); return; }
+
+  let list = null;
+  if (Array.isArray(data)) list = data;
+  else if (data && Array.isArray(data.markers)) list = data.markers;
+  if (!list || !list.length) { toast('В пакете нет меток', 'error'); return; }
+
+  const needGeocode = list.filter(item => !(item && isFinite(Number(item.lat)) && isFinite(Number(item.lng)))).length;
+
+  const msg = needGeocode
+    ? `В пакете ${list.length} меток. ${needGeocode} без координат — будут геокодированы через OSM (~${Math.ceil(needGeocode * 1.1)} сек). Продолжить?`
+    : `Добавить ${list.length} меток с координатами в текущую карту?`;
+  if (!confirm(msg)) return;
+
+  const existing = [...(activeMap.markers || [])];
+  const existingById = new Map(existing.map(m => [m.id, m]));
+
+  let added = 0, updated = 0, geocoded = 0, failed = 0, skipped = 0;
+  const geoCache = readGeoCache();
+
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    if (!item || typeof item !== 'object') { skipped++; continue; }
+
+    let lat = Number(item.lat), lng = Number(item.lng);
+    let hasCoords = isFinite(lat) && isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+    const address = String(item.address || item.title || '').trim();
+
+    if (!hasCoords) {
+      if (!address) { skipped++; continue; }
+      let c = geoCache[address];
+      if (!c) {
+        showProgress(`Геокодирование ${i+1}/${list.length}: ${address.slice(0, 60)}...`);
+        try { c = await geocodeAddress(address); } catch(e) { c = null; }
+        if (c) { geoCache[address] = c; saveGeoCache(geoCache); geocoded++; }
+        await sleep(1100);
+      }
+      if (!c) { failed++; continue; }
+      lat = c.lat; lng = c.lng; hasCoords = true;
+    }
+
+    const color = item.color || COLORS[0];
+    const comment = item.comment != null ? String(item.comment) : '';
+    const typeId = item.typeId != null ? String(item.typeId) : '';
+    const id = item.id && existingById.has(item.id) ? item.id : uid('m');
+
+    const marker = {
+      id,
+      comment,
+      color,
+      typeId,
+      lat,
+      lng,
+      address,
+      source: 'import',
+      createdAt: Date.now()
+    };
+
+    if (existingById.has(id)) {
+      const idx = existing.findIndex(m => m.id === id);
+      existing[idx] = { ...existing[idx], ...marker, createdAt: existing[idx].createdAt || marker.createdAt };
+      updated++;
+    } else {
+      existing.push(marker);
+      existingById.set(id, marker);
+      added++;
+    }
+  }
+
+  hideProgress();
+
+  if (!added && !updated) {
+    toast(`Ничего не добавлено. Пропущено: ${skipped}, ошибок геокодинга: ${failed}`, 'warning');
+    return;
+  }
+
+  const ok = await saveMap(activeMap.id, { markers: existing });
+  if (ok) {
+    toast(`Готово. Добавлено: ${added}, обновлено: ${updated}, геокодировано: ${geocoded}, ошибок: ${failed}, пропущено: ${skipped}`, 'success');
+  } else {
+    toast('Ошибка сохранения меток', 'error');
+  }
+}
+
+function importMarkersFile(e) {
+  const f = e.target.files[0];
+  if (!f) return;
+  importMarkersPackage(f).catch(err => { console.error(err); toast('Ошибка импорта: ' + err.message, 'error'); });
+  e.target.value = '';
+}
+
+// ---------- EVENTS ----------
 function bindEvents() {
   const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
 
@@ -564,14 +727,18 @@ function bindEvents() {
   });
   on('btn-close-types', 'click', () => document.getElementById('dialog-types')?.close());
 
+  // Импорт меток из пакета
+  on('btn-import-markers', 'click', () => document.getElementById('import-markers-file')?.click());
+  on('import-markers-file', 'change', importMarkersFile);
+
   on('btn-add-type', 'click', async () => {
     const input = document.getElementById('new-type-name');
     if (!input) return;
     const name = input.value.trim(); if (!name) return;
-    
+
     const newType = { id: uid('t'), name };
     const newTypes = [...(activeMap.markerTypes || []), newType];
-    
+
     if (await saveMap(activeMap.id, { markerTypes: newTypes })) {
       input.value = ''; visibleTypes.add(newType.id); knownTypes.add(newType.id);
       renderTypesList(); renderMap(); toast('Тип добавлен', 'success');
