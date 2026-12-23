@@ -110,6 +110,7 @@
   <div class="modal-content">
     <h3>Меню</h3>
     <button class="menu-item" id="btn-manage-types">🏷 Управление типами</button>
+    <button class="menu-item" id="btn-import-markers">📦 Импорт меток из пакета</button>
     <button class="menu-item" id="btn-export">📥 Экспорт JSON</button>
     <button class="menu-item" id="btn-import">📤 Импорт JSON</button>
     <div class="modal-actions">
@@ -133,6 +134,7 @@
 </dialog>
 
 <input type="file" id="import-file" accept="application/json" hidden>
+<input type="file" id="import-markers-file" accept=".json,application/json" hidden>
 <div id="toast-container" class="toast-container"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
