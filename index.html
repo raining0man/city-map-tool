@@ -112,9 +112,10 @@
     <h3>Меню</h3>
     <button class="menu-item" id="btn-manage-types">🏷 Управление типами</button>
     <button class="menu-item" id="btn-import-markers">📦 Импорт меток из пакета</button>
+    <button class="menu-item" id="btn-export-markers">💾 Экспорт меток по типу</button>
     <button class="menu-item" id="btn-geocode-pending">🎯 Геокодировать помеченные</button>
-    <button class="menu-item" id="btn-export">📥 Экспорт JSON</button>
-    <button class="menu-item" id="btn-import">📤 Импорт JSON</button>
+    <button class="menu-item" id="btn-export">📥 Экспорт всей базы (JSON)</button>
+    <button class="menu-item" id="btn-import">📤 Импорт всей базы (JSON)</button>
     <div class="modal-actions">
       <button class="btn" id="btn-close-menu">Закрыть</button>
     </div>
@@ -131,6 +132,24 @@
     <div id="types-list" style="max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;"></div>
     <div class="modal-actions">
       <button type="button" id="btn-close-types" class="btn">Закрыть</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dialog-export-markers" class="modal">
+  <div class="modal-content">
+    <h3>Экспорт меток по типу</h3>
+    <p class="hint" id="export-info"></p>
+    <div class="field">
+      <div style="display:flex;gap:8px;">
+        <button type="button" id="btn-export-select-all" class="btn" style="font-size:12px;padding:4px 10px;">Выбрать все</button>
+        <button type="button" id="btn-export-select-none" class="btn" style="font-size:12px;padding:4px 10px;">Снять все</button>
+      </div>
+      <div id="export-types-list" style="display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto;margin-top:6px;"></div>
+    </div>
+    <div class="modal-actions">
+      <button type="button" id="btn-export-cancel" class="btn">Отмена</button>
+      <button type="button" id="btn-export-confirm" class="btn btn-primary">Экспортировать</button>
     </div>
   </div>
 </dialog>
