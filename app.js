@@ -102,8 +102,8 @@ async function geocodeAddress(address) {
   if (!raw) return null;
   console.log('[geo] trying:', raw);
 
-  // 1) Nominatim — полный запрос (добавляем «Россия», если не указана)
   const withCountry = /росси|russia/i.test(raw) ? raw : raw + ', Россия';
+
   const q1 = encodeURIComponent(withCountry);
   let data = await fetchJSON(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&accept-language=ru&countrycodes=ru&q=${q1}`);
   if (Array.isArray(data) && data.length) {
@@ -114,7 +114,6 @@ async function geocodeAddress(address) {
 
   await sleep(1000);
 
-  // 2) Nominatim — без «Россия»
   const q2 = encodeURIComponent(raw);
   data = await fetchJSON(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&accept-language=ru&countrycodes=ru&q=${q2}`);
   if (Array.isArray(data) && data.length) {
@@ -123,7 +122,6 @@ async function geocodeAddress(address) {
     return { lat: parseFloat(d.lat), lng: parseFloat(d.lon), display: d.display_name, source: 'nominatim-2' };
   }
 
-  // 3) Photon (не требует такой строгой частоты)
   try {
     const url3 = `https://photon.komoot.io/api/?q=${encodeURIComponent(withCountry)}&limit=1&lang=ru`;
     const r3 = await fetch(url3);
@@ -132,7 +130,7 @@ async function geocodeAddress(address) {
       if (d3 && d3.features && d3.features.length) {
         const f = d3.features[0];
         const c = f.geometry.coordinates;
-        console.log('[geo] photon ok:', f.properties && (f.properties.name || f.properties.street));
+        console.log('[geo] photon ok');
         return { lat: parseFloat(c[1]), lng: parseFloat(c[0]), display: f.properties && f.properties.name, source: 'photon' };
       }
     }
@@ -642,7 +640,6 @@ async function importMarkersPackage(file) {
       }
       if (c) { lat = c.lat; lng = c.lng; hasCoords = true; }
       else {
-        // Ставим в центр СПб с джиттером, помечаем needsGeocode
         const angle = jitterIdx * 137.5 * Math.PI / 180;
         const r = 0.002 + jitterIdx * 0.00015;
         lat = SPB_LAT + Math.cos(angle) * r;
@@ -662,7 +659,7 @@ async function importMarkersPackage(file) {
       id, comment, color, typeId,
       lat, lng, address,
       needsGeocode,
-      source: needsGeocode ? 'pending' : (hasCoords ? 'import' : 'import'),
+      source: needsGeocode ? 'pending' : 'import',
       createdAt: Date.now()
     };
 
@@ -682,19 +679,17 @@ async function importMarkersPackage(file) {
   console.log('[import] added:', added, 'updated:', updated, 'geocoded:', geocoded, 'needsFix:', needsFix, 'skipped:', skipped);
 
   if (!added && !updated) {
-    alert(`Ничего не добавлено.\n\nПропущено: ${skipped}\nМеток с ошибкой: ${needsFix}\n\nОткройте консоль браузера (F12 → Console) — там подробности по каждому адресу.`);
+    alert(`Ничего не добавлено.\n\nПропущено: ${skipped}\nТребуют уточнения: ${needsFix}\n\nОткройте консоль (F12 → Console).`);
     return;
   }
 
   const ok = await saveMap(activeMap.id, { markers: existing });
   if (!ok) {
-    alert('Не удалось сохранить метки. Проверьте:\n• есть ли интернет;\n• авторизовался ли Firebase (индикатор справа вверху — зелёная точка);\n• не блокирует ли AdBlock запросы к firestore.googleapis.com');
+    alert('Не удалось сохранить. Проверьте интернет и статус Firebase (точка справа вверху должна быть зелёной).');
     return;
   }
 
-  const summary = `Готово.\nДобавлено: ${added}\nОбновлено: ${updated}\nГеокодировано: ${geocoded}\nТребуют уточнения (перетащите вручную): ${needsFix}\nПропущено: ${skipped}`;
   toast(`Добавлено ${added}, геокодировано ${geocoded}, требуют уточнения ${needsFix}`, needsFix ? 'warning' : 'success');
-  if (needsFix) console.warn('[import] needs fix:', needsFix, 'меток помечены серым — перетащите или вручную укажите на карте');
 }
 
 function importMarkersFile(e) {
@@ -708,7 +703,7 @@ async function geocodePending() {
   if (!activeMap || activeMap.type !== 'osm') { toast('Нужна OSM-карта', 'error'); return; }
   const pending = (activeMap.markers || []).filter(m => m.needsGeocode && m.address);
   if (!pending.length) { toast('Нет меток для геокодирования', 'info'); return; }
-  if (!confirm(`Геокодировать ${pending.length} помеченных меток? (~${Math.ceil(pending.length * 2.2)} сек)`)) return;
+  if (!confirm(`Геокодировать ${pending.length} помеченных меток?`)) return;
 
   const geoCache = readGeoCache();
   const all = [...(activeMap.markers || [])];
@@ -725,13 +720,8 @@ async function geocodePending() {
     }
     if (c) {
       const idx = all.findIndex(x => x.id === m.id);
-      if (idx >= 0) {
-        all[idx] = { ...all[idx], lat: c.lat, lng: c.lng, needsGeocode: false, source: 'geo' };
-        ok++;
-      }
+      if (idx >= 0) { all[idx] = { ...all[idx], lat: c.lat, lng: c.lng, needsGeocode: false, source: 'geo' }; ok++; }
     } else fail++;
-    // Обновляем визуал
-    if (idx0exists(all, m.id)) { /* уже обновлено */ }
   }
   hideProgress();
 
@@ -739,11 +729,113 @@ async function geocodePending() {
     const saved = await saveMap(activeMap.id, { markers: all });
     if (saved) toast(`Геокодировано: ${ok}, не найдено: ${fail}`, fail ? 'warning' : 'success');
   } else {
-    toast(`Не удалось геокодировать ни одной (${fail})`, 'error');
+    toast(`Не удалось геокодировать (${fail})`, 'error');
   }
 }
 
-function idx0exists() { return true; }
+// ===================== EXPORT MARKERS BY TYPE =====================
+function exportMarkersByTypeDialog() {
+  if (!activeMap) { toast('Сначала откройте карту', 'error'); return; }
+  const markers = activeMap.markers || [];
+  if (!markers.length) { toast('На этой карте нет меток', 'info'); return; }
+
+  const types = activeMap.markerTypes || [];
+  const counts = new Map();
+  markers.forEach(m => {
+    const tid = m.typeId || '';
+    counts.set(tid, (counts.get(tid) || 0) + 1);
+  });
+
+  const listEl = document.getElementById('export-types-list');
+  const infoEl = document.getElementById('export-info');
+
+  let html = '';
+  if (counts.has('')) {
+    const cnt = counts.get('');
+    const checked = visibleTypes.has('') ? 'checked' : '';
+    html += `<label style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--bg-3);border-radius:8px;cursor:pointer;">
+      <input type="checkbox" data-type="" ${checked}>
+      <span style="flex:1;">Без типа</span>
+      <span class="count">${cnt}</span>
+    </label>`;
+  }
+  types.forEach(t => {
+    const cnt = counts.get(t.id) || 0;
+    if (cnt === 0) return;
+    const checked = visibleTypes.has(t.id) ? 'checked' : '';
+    html += `<label style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--bg-3);border-radius:8px;cursor:pointer;">
+      <input type="checkbox" data-type="${esc(t.id)}" ${checked}>
+      <span style="flex:1;">${esc(t.name)}</span>
+      <span class="count">${cnt}</span>
+    </label>`;
+  });
+
+  if (!html) { toast('Нет типов с метками', 'info'); return; }
+
+  listEl.innerHTML = html;
+  infoEl.textContent = `Всего меток на карте: ${markers.length}. Отметьте типы, которые нужно выгрузить.`;
+  document.getElementById('dialog-export-markers').showModal();
+}
+
+function doExportMarkersByType() {
+  const dialog = document.getElementById('dialog-export-markers');
+  const checkboxes = dialog.querySelectorAll('#export-types-list input[type="checkbox"][data-type]');
+  const selectedTypes = [];
+  checkboxes.forEach(cb => { if (cb.checked) selectedTypes.push(cb.dataset.type); });
+  if (!selectedTypes.length) { toast('Ничего не выбрано', 'warning'); return; }
+
+  const typeSet = new Set(selectedTypes);
+  const markers = (activeMap.markers || []).filter(m => typeSet.has(m.typeId || ''));
+  if (!markers.length) { toast('Нет меток выбранных типов', 'warning'); return; }
+
+  const typeNames = selectedTypes.map(id => {
+    if (id === '') return 'Без типа';
+    const t = activeMap.markerTypes?.find(x => x.id === id);
+    return t ? t.name : id;
+  });
+
+  const exported = markers.map(m => {
+    const t = activeMap.markerTypes?.find(x => x.id === m.typeId);
+    const obj = {
+      id: m.id,
+      lat: m.lat,
+      lng: m.lng,
+      address: m.address || '',
+      comment: m.comment || '',
+      typeId: m.typeId || '',
+      typeName: t ? t.name : '',
+      color: m.color || '#e74c3c'
+    };
+    if (m.needsGeocode) obj.needsGeocode = true;
+    if (m.x != null && m.y != null) { obj.x = m.x; obj.y = m.y; }
+    return obj;
+  });
+
+  const pkg = {
+    type: 'avito-markers-package',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    mapId: activeMap.id,
+    mapName: activeMap.name,
+    filterTypeIds: selectedTypes,
+    filterTypeNames: typeNames,
+    count: exported.length,
+    markers: exported
+  };
+
+  const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const safeName = typeNames.map(n => n.replace(/[^\wа-яё\-]+/gi, '_')).join('_').slice(0, 60) || 'markers';
+  a.href = url;
+  a.download = `markers_${safeName}_${new Date().toISOString().slice(0,10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  toast(`Экспортировано ${exported.length} меток`, 'success');
+  dialog.close();
+}
 
 function fitAll() {
   if (!leafletMap || !activeMap) return;
@@ -817,6 +909,19 @@ function bindEvents() {
     document.getElementById('import-markers-file')?.click();
   });
   on('import-markers-file', 'change', importMarkersFile);
+
+  on('btn-export-markers', 'click', () => {
+    document.getElementById('dialog-menu')?.close();
+    exportMarkersByTypeDialog();
+  });
+  on('btn-export-cancel', 'click', () => document.getElementById('dialog-export-markers')?.close());
+  on('btn-export-confirm', 'click', doExportMarkersByType);
+  on('btn-export-select-all', 'click', () => {
+    document.querySelectorAll('#export-types-list input[type="checkbox"]').forEach(cb => cb.checked = true);
+  });
+  on('btn-export-select-none', 'click', () => {
+    document.querySelectorAll('#export-types-list input[type="checkbox"]').forEach(cb => cb.checked = false);
+  });
 
   on('btn-geocode-pending', 'click', () => {
     document.getElementById('dialog-menu')?.close();
