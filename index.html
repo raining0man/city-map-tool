@@ -92,13 +92,33 @@
       </select>
     </label>
     <label class="field">
-      <span>Комментарий</span>
-      <textarea id="marker-comment" rows="4" placeholder="Описание места..."></textarea>
+      <span>Комментарий / название</span>
+      <textarea id="marker-comment" rows="3" placeholder="Например: Ремонт АКПП..."></textarea>
     </label>
+
+    <div class="field">
+      <span>Адрес</span>
+      <div style="display:flex;gap:6px;">
+        <input type="text" id="marker-address" placeholder="Санкт-Петербург, улица, дом" style="flex:1;">
+        <button type="button" id="btn-marker-find" class="btn" title="Найти координаты по адресу">🔍 Найти</button>
+      </div>
+      <small class="hint" id="marker-address-resolved"></small>
+    </div>
+
+    <div class="field">
+      <span>Координаты</span>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <input type="text" id="marker-coords" placeholder="59.9343, 30.3351" style="flex:1;">
+        <button type="button" id="btn-marker-reverse" class="btn" title="Определить адрес по координатам">📍 Адрес</button>
+      </div>
+      <small class="hint" id="marker-precision"></small>
+    </div>
+
     <div class="field">
       <span>Цвет (если нет типа)</span>
       <div id="marker-colors" class="color-picker"></div>
     </div>
+
     <div class="modal-actions">
       <button type="button" id="marker-cancel" class="btn">Отмена</button>
       <button type="button" id="marker-delete" class="btn btn-danger" hidden>Удалить</button>
@@ -114,6 +134,7 @@
     <button class="menu-item" id="btn-import-markers">📦 Импорт меток из пакета</button>
     <button class="menu-item" id="btn-export-markers">💾 Экспорт меток по типу</button>
     <button class="menu-item" id="btn-geocode-pending">🎯 Геокодировать помеченные</button>
+    <button class="menu-item" id="btn-settings">⚙️ Настройки API</button>
     <button class="menu-item" id="btn-export">📥 Экспорт всей базы (JSON)</button>
     <button class="menu-item" id="btn-import">📤 Импорт всей базы (JSON)</button>
     <div class="modal-actions">
@@ -136,16 +157,55 @@
   </div>
 </dialog>
 
+<dialog id="dialog-settings" class="modal">
+  <div class="modal-content">
+    <h3>Настройки API</h3>
+    <p class="hint">Ключи хранятся только в вашем браузере (localStorage).</p>
+
+    <label class="field">
+      <span>Яндекс.Геокодер — API-ключ</span>
+      <input type="text" id="key-yandex" placeholder="Вставьте ключ из developer.tech.yandex.ru">
+      <small class="hint">Приоритет: 1-й. Точность до дома, есть поле <code>precision</code> (exact/number/near/street).</small>
+    </label>
+
+    <label class="field">
+      <span>DaData — API-ключ</span>
+      <input type="text" id="key-dadata" placeholder="Вставьте API-ключ из dadata.ru">
+      <small class="hint">Приоритет: 2-й. Используется Suggestions API (не требует секретного ключа). Поле <code>qc_geo</code> (0 — дом, 1 — ближайший).</small>
+    </label>
+
+    <label class="field" style="flex-direction: row; align-items: center; gap: 8px;">
+      <input type="checkbox" id="opt-auto-reverse">
+      <span>Авто-определять адрес при перетаскивании метки</span>
+    </label>
+
+    <div class="modal-actions">
+      <button type="button" id="btn-test-keys" class="btn">Проверить ключи</button>
+      <button type="button" id="btn-settings-cancel" class="btn">Отмена</button>
+      <button type="button" id="btn-settings-save" class="btn btn-primary">Сохранить</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="dialog-export-markers" class="modal">
   <div class="modal-content">
     <h3>Экспорт меток по типу</h3>
     <p class="hint" id="export-info"></p>
+
+    <div class="field">
+      <span>Формат файла</span>
+      <div class="radio-group">
+        <label><input type="radio" name="export-format" value="package" checked> Пакет для этого инструмента (импорт обратно)</label>
+        <label><input type="radio" name="export-format" value="avito"> Шаблон Авито (Id, Address, Latitude, Longitude, Title, Description)</label>
+      </div>
+    </div>
+
     <div class="field">
       <div style="display:flex;gap:8px;">
         <button type="button" id="btn-export-select-all" class="btn" style="font-size:12px;padding:4px 10px;">Выбрать все</button>
         <button type="button" id="btn-export-select-none" class="btn" style="font-size:12px;padding:4px 10px;">Снять все</button>
       </div>
-      <div id="export-types-list" style="display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto;margin-top:6px;"></div>
+      <div id="export-types-list" style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;margin-top:6px;"></div>
     </div>
     <div class="modal-actions">
       <button type="button" id="btn-export-cancel" class="btn">Отмена</button>
